@@ -77,19 +77,13 @@ The same simulated binomial samples were used across all three confidence interv
 
 **R version:** 4.5.2 (2025-10-31 ucrt)
 
-| Package | Version |
-|---|---|
-| tidyverse | 2.0.0 |
-| dplyr | 1.2.0 |
-| tidyr | 1.3.2 |
-| purrr | 1.2.1 |
-| readr | 2.2.0 |
-| ggplot2 | 4.0.2 |
-| Hmisc | 5.3.1 |
-| gt | 1.3.0 |
-| knitr | 1.51 |
-| rmarkdown | 2.30 |
-| lintr | 3.4.0 |
+- **Data manipulation and simulation:** tidyverse (2.0.0),
+  dplyr (1.2.0), tidyr (1.3.2), purrr (1.2.1), readr (2.2.0)
+- **Statistical analysis:** Hmisc (5.3.1)
+- **Data visualization:** ggplot2 (4.0.2)
+- **Table formatting:** gt (1.3.0)
+- **Report generation:** knitr (1.51), rmarkdown (2.30)
+- **Code quality assessment:** lintr (3.4.0)
 
 ## Reproduction Instructions
 
@@ -134,7 +128,6 @@ No manual modification of the original dataset or file paths is required when th
 
 See the AI Disclosure section of the final report for details regarding the use of ChatGPT in this project.
 
----
 
 ## Author
 
