@@ -1,5 +1,5 @@
 ---
-title: "Evaluation of Confidence Interval Methods for Rare Disease Mortality"
+title: "Confidence Interval Methods for Rare Disease Mortality"
 author: "Elena Song"
 date: "December 9, 2026"
 output:
@@ -34,11 +34,31 @@ method_colors <- c(
 
 # Introduction
 
+Accurate estimation of mortality proportions is important in rare disease research, where small sample sizes and low event rates may affect the performance of standard confidence interval methods.
+
+The objective of this study was to compare three methods for constructing 95% confidence intervals for a binomial proportion through a simulation study, select an appropriate method based on empirical coverage probability and average interval width, and apply the selected method to estimate overall and sex-specific mortality proportions in a sample of patients.
+
 # Part 1. Simulation Study
 
 ## 1.1 Confidence Interval Methods
 
+Three methods for constructing 95% confidence intervals for a binomial proportion were evaluated:
+
+- **Asymptotic (Wald) interval:** Uses a normal approximation based on the observed proportion and its estimated standard error. This method may perform poorly when the sample size is small or the true proportion is close to zero or one.
+- **Wilson interval:** Based on the score test and adjusts for limitations of the Wald interval, particularly in small samples.
+- **Exact (Clopper–Pearson) interval:** Uses the binomial distribution to construct confidence intervals. This method provides at least the nominal coverage probability but may produce wider intervals.
+
+All three confidence intervals were calculated using the `binconf()` function from the Hmisc package.
+
+&nbsp;
+
 ## 1.2 Simulation Design
+
+A simulation study was conducted to evaluate the performance of the three confidence interval methods under varying sample sizes and true mortality proportions.
+
+Four sample sizes (10, 20, 40, and 100) and two true mortality proportions (0.05 and 0.15) were considered, resulting in eight simulation conditions. For each condition, 10,000 death counts were generated from a binomial distribution.
+
+The same simulated samples were used across all three methods to ensure a fair comparison. A random seed of 721 was set to ensure reproducibility. All confidence intervals were constructed at the 95% confidence level.
 
 ```{r simulation-design}
 # Set simulation parameters
@@ -117,7 +137,16 @@ simulation_results <- simulation_results |>
   )
 ```
 
+&nbsp;
+
 ## 1.3 Performance Measures
+
+The performance of each confidence interval method was evaluated using two measures:
+
+- **Empirical coverage probability:** The proportion of simulated confidence intervals that contained the true mortality proportion. A well-performing method should achieve coverage close to the nominal level of 0.950.
+- **Average confidence interval width:** The mean difference between the upper and lower confidence limits across the 10,000 simulations.
+
+When coverage probabilities are comparable, narrower confidence intervals are preferred because they provide greater precision. Both measures were considered when evaluating the overall performance of each method.
 
 ## 1.4 Simulation Results
 
@@ -139,7 +168,7 @@ coverage_table <- simulation_results |>
 coverage_table |>
   gt(groupname_col = "theta") |>
   tab_header(
-    title = "Table 1. Empirical Coverage Probability",
+    title = "Empirical Coverage Probability",
     subtitle = "By sample size and true mortality proportion"
   ) |>
   cols_label(
@@ -156,7 +185,7 @@ coverage_table |>
     source_note = "Nominal coverage probability: 0.950."
   )
 ```
-```{r coverage-plot, fig.cap="Empirical coverage probability by sample size and true mortality proportion."}
+```{r coverage-plot, fig.cap="Figure 1. Empirical coverage probability by sample size and true mortality proportion."}
 # Plot coverage probabilities across simulation conditions
 simulation_results |>
   ggplot(
@@ -208,7 +237,7 @@ width_table <- simulation_results |>
 width_table |>
   gt(groupname_col = "theta") |>
   tab_header(
-    title = "Table 2. Average Confidence Interval Width",
+    title = "Average Confidence Interval Width",
     subtitle = "By sample size and true mortality proportion"
   ) |>
   cols_label(
@@ -226,7 +255,7 @@ width_table |>
   )
 ```
 
-```{r width-plot, fig.cap="Average confidence interval width by sample size and true mortality proportion."}
+```{r width-plot, fig.cap="Figure 2. Average confidence interval width by sample size and true mortality proportion."}
 # Plot average interval widths across simulation conditions
 simulation_results |>
   ggplot(
@@ -256,25 +285,212 @@ simulation_results |>
   theme(legend.position = "bottom")
 ```
 
+\newpage
 
 ## 1.5 Interpretation of Simulation Results
 
+**Coverage Probability**
+
+As shown in Table 1 and Figure 1, the Wald interval consistently underperformed relative to the nominal coverage probability of 0.950, particularly at smaller sample sizes and lower true mortality proportions. For example, when the sample size was 10 and the true mortality proportion was 0.05, coverage was only 0.393. Its coverage generally improved as sample size increased, but substantial undercoverage remained when the true mortality proportion was 0.05.
+
+The Wilson interval achieved coverage closer to the nominal level across most simulation conditions, although some undercoverage was observed. In contrast, the exact interval consistently exceeded the nominal coverage level, demonstrating its conservative nature.
+
+**Average Confidence Interval Width**
+
+As shown in Table 2 and Figure 2, the average confidence interval width decreased as sample size increased for all three methods. Intervals were consistently wider when the true mortality proportion was 0.15 than when it was 0.05.
+
+The Wald interval generally produced the narrowest intervals, but this came at the cost of inadequate coverage. The exact interval consistently produced the widest intervals, while the Wilson interval offered narrower intervals than the exact method. Differences in interval width among the three methods became smaller as sample size increased.
+
+**Overall Performance**
+
+These findings demonstrate a trade-off between coverage probability and interval width. Although narrower intervals provide greater precision, they are not desirable if they fail to achieve adequate coverage. Both performance measures should therefore be considered when selecting a confidence interval method.
+
+&nbsp;
+
 # Part 2. Method Selection
+
+The Wilson interval was selected because it generally achieved coverage closer to the nominal level of 0.950 than the Wald and exact intervals. Although it exhibited some undercoverage, it consistently produced narrower intervals than the exact method, providing a reasonable balance between coverage probability and interval width.
+
+```{r method-selection}
+# Store the selected confidence interval method for Part 3
+selected_method <- "wilson"
+```
 
 # Part 3. Mortality Data Analysis
 
 ## 3.1 Data Import and Cleaning
 
+The original dataset contained 62 patients and three variables: patient ID, mortality status, and sex. Missing values coded as -999 were converted to NA during data import. No duplicate patient IDs or invalid values were identified after recoding missing values.
+
+One patient had missing mortality status, and two patients had missing sex information. Patients were excluded only when a variable required for the corresponding estimate was missing. As a result, 61 patients were included in the overall mortality analysis, while 59 patients were included in the sex-specific analysis (34 males and 25 females).
+
+```{r data-import}
+# Import the mortality dataset using a relative file path
+mortality_raw <- read_csv(
+  "mortality_data.csv",
+  na = c("", "NA", "-999"),
+  col_types = cols(
+    id = col_integer(),
+    death = col_integer(),
+    sex = col_character()
+  )
+)
+```
+
+```{r data-quality}
+# Assess dataset dimensions, missing values, and invalid records
+data_quality <- tibble(
+  total_patients = nrow(mortality_raw),
+  duplicate_ids = sum(duplicated(mortality_raw$id)),
+  missing_id = sum(is.na(mortality_raw$id)),
+  missing_death = sum(is.na(mortality_raw$death)),
+  missing_sex = sum(is.na(mortality_raw$sex)),
+  invalid_death = sum(
+    !is.na(mortality_raw$death) &
+      !mortality_raw$death %in% c(0, 1)
+  ),
+  invalid_sex = sum(
+    !is.na(mortality_raw$sex) &
+      !mortality_raw$sex %in% c("M", "F")
+  )
+)
+```
+
+```{r data-cleaning}
+# Prepare data for the overall mortality estimate
+mortality_overall <- mortality_raw |>
+  filter(!is.na(death))
+
+# Prepare data for sex-specific mortality estimates
+mortality_by_sex <- mortality_raw |>
+  filter(!is.na(death), !is.na(sex)) |>
+  mutate(
+    sex = factor(
+      sex,
+      levels = c("M", "F"),
+      labels = c("Male", "Female")
+    )
+  )
+```
+
 ## 3.2 Mortality Estimates and Confidence Intervals
+
+```{r mortality-summary}
+# Calculate the overall sample size and number of deaths
+overall_summary <- mortality_overall |>
+  summarise(
+    group = "Overall",
+    n = n(),
+    deaths = sum(death)
+  )
+
+# Calculate sample sizes and death counts by sex
+sex_summary <- mortality_by_sex |>
+  group_by(sex) |>
+  summarise(
+    n = n(),
+    deaths = sum(death),
+    .groups = "drop"
+  ) |>
+  rename(group = sex)
+
+# Combine overall and sex-specific summaries
+mortality_summary <- bind_rows(
+  overall_summary,
+  sex_summary
+)
+```
+
+```{r mortality-ci}
+# Calculate confidence intervals using the selected method
+mortality_intervals <- Hmisc::binconf(
+  x = mortality_summary$deaths,
+  n = mortality_summary$n,
+  alpha = alpha,
+  method = selected_method
+)
+
+# Combine mortality summaries with confidence interval estimates
+mortality_results <- mortality_summary |>
+  mutate(
+    proportion = mortality_intervals[, "PointEst"],
+    lower_ci = mortality_intervals[, "Lower"],
+    upper_ci = mortality_intervals[, "Upper"]
+  )
+```
+
+```{r mortality-table}
+# Create a formatted table of mortality estimates and confidence intervals
+mortality_results |>
+  gt() |>
+  tab_header(
+    title = "Mortality Proportions and 95% Wilson Confidence Intervals",
+    subtitle = "Overall and sex-specific estimates"
+  ) |>
+  cols_label(
+    group = "Group",
+    n = "N",
+    deaths = "Deaths",
+    proportion = "Proportion",
+    lower_ci = "Lower 95% CI",
+    upper_ci = "Upper 95% CI"
+  ) |>
+  fmt_integer(
+    columns = c(n, deaths)
+  ) |>
+  fmt_number(
+    columns = c(proportion, lower_ci, upper_ci),
+    decimals = 3
+  ) |>
+  cols_align(
+    align = "left",
+    columns = group
+  ) |>
+  cols_align(
+    align = "center",
+    columns = -group
+  ) |>
+  tab_source_note(
+    source_note = paste(
+      "Overall estimates include patients with known mortality status.",
+      "Sex-specific estimates also require known sex."
+    )
+  )
+```
 
 ## 3.3 Interpretation of Mortality Estimates
 
+As shown in Table 3, five deaths were observed among 61 patients, resulting in an overall mortality proportion of 0.082 (95% CI: 0.036–0.178).
+
+The observed mortality proportion was higher among females (0.160, 95% CI: 0.064–0.347) than among males (0.029, 95% CI: 0.002–0.149). However, the relatively wide confidence intervals reflect the limited precision of the estimates due to small sample sizes and few observed deaths.
+
+These results should be interpreted descriptively, as no formal statistical comparison of mortality proportions between sexes was performed.
+
 # Conclusion
 
+The simulation study demonstrated that the performance of confidence interval methods depends on sample size and the true mortality proportion. The Wald interval exhibited substantial undercoverage, particularly in small samples with low mortality proportions, while the exact interval provided conservative coverage at the cost of wider intervals. The Wilson interval offered a reasonable balance between coverage probability and interval width.
 
+Applying the Wilson interval to the mortality dataset yielded an overall mortality proportion of 0.082 (95% CI: 0.036–0.178). The relatively wide confidence intervals highlight the challenges of estimating mortality proportions when sample sizes and event counts are small.
 
+Overall, these findings emphasize the importance of evaluating both coverage probability and interval width when selecting a confidence interval method in rare disease research.
 
+\newpage
 
+# Reproducibility
+
+## Software and Package Versions
+
+All analyses were conducted using R version 4.5.2 (2025-10-31 ucrt). The packages used in this project included tidyverse (2.0.0), dplyr (1.2.0), tidyr (1.3.2), purrr (1.2.1), readr (2.2.0), ggplot2 (4.0.2), Hmisc (5.3.1), and gt (1.3.0). The report was generated using knitr (1.51) and rmarkdown (2.30), and code style was checked using lintr (3.4.0).
+
+## GitHub Repository
+
+All project files, including the R Markdown source code, mortality dataset, knitted Word report, and README file with reproduction instructions, are available in the GitHub repository below.
+
+**GitHub repository:** [BIOSTAT 721 Final Project](https://github.com/songsomang/DUKE/tree/main/BIOSTAT-721/FinalProject)
+
+# AI Disclosure
+
+ChatGPT was used to assist with project planning, organizing the analytical workflow, R programming, debugging code, and reviewing code for readability and consistency. It was also used to refine table and figure layouts and assist with editing, and organizing the written report.
 
 
 
