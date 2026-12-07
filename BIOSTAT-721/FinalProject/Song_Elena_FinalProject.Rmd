@@ -1,0 +1,300 @@
+---
+title: "Evaluation of Confidence Interval Methods for Rare Disease Mortality"
+author: "Elena Song"
+date: "December 9, 2026"
+output:
+  word_document:
+    fig_caption: true
+---
+
+```{r setup, include=FALSE}
+# Set global chunk options
+knitr::opts_chunk$set(
+  echo = FALSE,
+  message = FALSE,
+  warning = FALSE,
+  fig.width = 6.5,
+  fig.height = 4,
+  fig.align = "center",
+  dpi = 300
+)
+
+# Load packages required for the analysis
+library(tidyverse)
+library(gt)
+
+# Define consistent colors for confidence interval methods
+method_colors <- c(
+  "Wald" = "#D55E00",
+  "Wilson" = "#0072B2",
+  "Exact" = "#009E73"
+)
+```
+
+
+# Introduction
+
+# Part 1. Simulation Study
+
+## 1.1 Confidence Interval Methods
+
+## 1.2 Simulation Design
+
+```{r simulation-design}
+# Set simulation parameters
+sample_sizes <- c(10, 20, 40, 100)
+theta_values <- c(0.05, 0.15)
+n_sim <- 10000
+conf_level <- 0.95
+alpha <- 1 - conf_level
+
+# Set a random seed for reproducibility
+set.seed(721)
+
+# Create all combinations of simulation conditions
+simulation_conditions <- expand_grid(
+  n = sample_sizes,
+  theta = theta_values
+)
+```
+
+```{r simulation-function}
+# Define a function to evaluate confidence interval performance
+simulate_ci <- function(n, theta, n_sim, alpha) {
+  # Generate binomial death counts under the specified conditions
+  deaths <- rbinom(n = n_sim, size = n, prob = theta)
+
+  # Define the three confidence interval methods
+  methods <- c("asymptotic", "wilson", "exact")
+
+  # Evaluate each method using the same simulated samples
+  map_dfr(methods, function(method) {
+    intervals <- Hmisc::binconf(
+      x = deaths,
+      n = n,
+      alpha = alpha,
+      method = method
+    )
+
+    lower <- intervals[, "Lower"]
+    upper <- intervals[, "Upper"]
+
+    # Calculate empirical coverage and average interval width
+    tibble(
+      n = n,
+      theta = theta,
+      method = method,
+      coverage = mean(lower <= theta & theta <= upper),
+      avg_width = mean(upper - lower)
+    )
+  })
+}
+```
+
+```{r run-simulation}
+# Run the simulation across all combinations of n and theta
+simulation_results <- map2_dfr(
+  simulation_conditions$n,
+  simulation_conditions$theta,
+  function(n, theta) {
+    simulate_ci(
+      n = n,
+      theta = theta,
+      n_sim = n_sim,
+      alpha = alpha
+    )
+  }
+)
+
+# Set descriptive method labels and a consistent display order
+simulation_results <- simulation_results |>
+  mutate(
+    method = factor(
+      method,
+      levels = c("asymptotic", "wilson", "exact"),
+      labels = c("Wald", "Wilson", "Exact")
+    )
+  )
+```
+
+## 1.3 Performance Measures
+
+## 1.4 Simulation Results
+
+
+### Coverage Probability
+
+```{r coverage-table}
+# Reshape coverage results for comparison across methods
+coverage_table <- simulation_results |>
+  select(theta, n, method, coverage) |>
+  pivot_wider(
+    names_from = method,
+    values_from = coverage
+  ) |>
+  arrange(theta, n) |>
+  mutate(theta = paste0("True mortality = ", theta))
+
+# Create a formatted table of empirical coverage probabilities
+coverage_table |>
+  gt(groupname_col = "theta") |>
+  tab_header(
+    title = "Table 1. Empirical Coverage Probability",
+    subtitle = "By sample size and true mortality proportion"
+  ) |>
+  cols_label(
+    n = "Sample Size",
+    Wald = "Wald",
+    Wilson = "Wilson",
+    Exact = "Exact"
+  ) |>
+  fmt_number(
+    columns = c(Wald, Wilson, Exact),
+    decimals = 3
+  ) |>
+  tab_source_note(
+    source_note = "Nominal coverage probability: 0.950."
+  )
+```
+```{r coverage-plot, fig.cap="Empirical coverage probability by sample size and true mortality proportion."}
+# Plot coverage probabilities across simulation conditions
+simulation_results |>
+  ggplot(
+    aes(
+      x = n,
+      y = coverage,
+      color = method,
+      shape = method,
+      group = method
+    )
+  ) +
+  geom_hline(
+    yintercept = conf_level,
+    linetype = "dashed",
+    color = "gray40"
+  ) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2.5) +
+  facet_wrap(
+    ~ theta,
+    labeller = label_both
+  ) +
+  scale_x_continuous(breaks = sample_sizes) +
+  scale_color_manual(values = method_colors) +
+  labs(
+    x = "Sample Size",
+    y = "Empirical Coverage Probability",
+    color = "CI Method",
+    shape = "CI Method"
+  ) +
+  theme_bw(base_size = 11) +
+  theme(legend.position = "bottom")
+```
+
+### Average Confidence Interval Width
+
+```{r width-table}
+# Reshape average interval widths for comparison across methods
+width_table <- simulation_results |>
+  select(theta, n, method, avg_width) |>
+  pivot_wider(
+    names_from = method,
+    values_from = avg_width
+  ) |>
+  arrange(theta, n) |>
+  mutate(theta = paste0("True mortality = ", theta))
+
+# Create a formatted table of average confidence interval widths
+width_table |>
+  gt(groupname_col = "theta") |>
+  tab_header(
+    title = "Table 2. Average Confidence Interval Width",
+    subtitle = "By sample size and true mortality proportion"
+  ) |>
+  cols_label(
+    n = "Sample Size",
+    Wald = "Wald",
+    Wilson = "Wilson",
+    Exact = "Exact"
+  ) |>
+  fmt_number(
+    columns = c(Wald, Wilson, Exact),
+    decimals = 3
+  ) |>
+  tab_source_note(
+    source_note = "Widths are averaged over 10,000 simulations."
+  )
+```
+
+```{r width-plot, fig.cap="Average confidence interval width by sample size and true mortality proportion."}
+# Plot average interval widths across simulation conditions
+simulation_results |>
+  ggplot(
+    aes(
+      x = n,
+      y = avg_width,
+      color = method,
+      shape = method,
+      group = method
+    )
+  ) +
+  geom_line(linewidth = 0.8) +
+  geom_point(size = 2.5) +
+  facet_wrap(
+    ~ theta,
+    labeller = label_both
+  ) +
+  scale_x_continuous(breaks = sample_sizes) +
+  scale_color_manual(values = method_colors) +
+  labs(
+    x = "Sample Size",
+    y = "Average Confidence Interval Width",
+    color = "CI Method",
+    shape = "CI Method"
+  ) +
+  theme_bw(base_size = 11) +
+  theme(legend.position = "bottom")
+```
+
+
+## 1.5 Interpretation of Simulation Results
+
+# Part 2. Method Selection
+
+# Part 3. Mortality Data Analysis
+
+## 3.1 Data Import and Cleaning
+
+## 3.2 Mortality Estimates and Confidence Intervals
+
+## 3.3 Interpretation of Mortality Estimates
+
+# Conclusion
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
