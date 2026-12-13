@@ -1,0 +1,1297 @@
+---
+title: "BIOSTAT 702 Final Project"
+subtitle: "Gender Differences in Comfort with Artificial Intelligence in Healthcare: The Role of Educational Attainment"
+author: "Elena Song"
+date: "2026-12-07"
+output:
+  html_document:
+    toc: true
+    toc_float: true
+    toc_depth: 2
+---
+
+# 1. Setup
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(
+  echo = TRUE,
+  message = FALSE,
+  warning = TRUE
+)
+```
+
+## 1.1 Load Required Packages
+
+```{r load-packages}
+library(tidyverse)
+library(haven)
+library(knitr)
+
+# DescTools is required for the Breslow-Day test
+```
+
+## 1.2 Analysis Overview
+
+This analysis examines the association between gender and comfort with AI in personal healthcare and its variation across educational attainment levels using the Pew Research Center's American Trends Panel Wave 119.
+
+All analyses are unweighted. All hypothesis tests use a significance level of 0.05, and odds ratios are reported with 95% confidence intervals.
+
+
+# 2. Data Import
+
+The data used in this analysis were obtained from the Pew Research Center's American Trends Panel Wave 119, conducted from December 12 to 18, 2022.
+
+**Data source:** [American Trends Panel Wave 119](https://www.pewresearch.org/dataset/american-trends-panel-wave-119/)
+
+## 2.1 Import Raw Dataset
+
+```{r import-data}
+# Import the original SPSS dataset
+atp_raw <- read_sav("data/ATP W119.sav")
+```
+
+## 2.2 Verify Dataset Dimensions
+
+The original dataset is expected to contain 11,004 respondents and 156 variables. The dataset dimensions are checked before proceeding with data exploration and cleaning.
+
+```{r data-dimensions}
+# Check the dimensions of the original dataset
+dim(atp_raw)
+
+# Verify the expected number of observations and variables
+stopifnot(
+  nrow(atp_raw) == 11004,
+  ncol(atp_raw) == 156
+)
+```
+
+# 3. Data Exploration
+
+Variable definitions, response codes, and frequency distributions are examined before data cleaning and recoding.
+
+## 3.1 Identify Candidate Variables
+
+```{r identify-variables}
+# Identify variables relevant to the research questions
+grep(
+  "AIHCCOMF|GENDER|EDUC|AGE|INCOME|WEIGHT",
+  names(atp_raw),
+  value = TRUE,
+  ignore.case = TRUE
+)
+```
+
+## 3.2 Examine Variable Labels
+
+Variable labels are examined to understand the original definitions of the candidate variables.
+
+```{r variable-labels}
+# Define candidate variables
+candidate_vars <- c(
+  "F_GENDER",
+  "AIHCCOMF_W119",
+  "F_EDUCCAT",
+  "F_EDUCCAT2",
+  "F_AGECAT",
+  "WEIGHT_W119"
+)
+
+# Display variable labels
+lapply(atp_raw[candidate_vars], function(x) {
+  attr(x, "label")
+})
+```
+
+## 3.3 Examine Value Labels
+
+Value labels are examined to identify the original response categories and their corresponding numeric codes before recoding the variables.
+
+```{r value-labels}
+# Examine the original response codes and labels
+lapply(atp_raw[candidate_vars], function(x) {
+  attr(x, "labels")
+})
+```
+
+## 3.4 Examine Frequency Distributions
+
+Frequency distributions are examined to assess the number of respondents in each response category and identify missing or refused responses.
+
+```{r frequency-distributions}
+# Define categorical variables
+categorical_vars <- c(
+  "F_GENDER",
+  "AIHCCOMF_W119",
+  "F_EDUCCAT",
+  "F_EDUCCAT2",
+  "F_AGECAT"
+)
+
+# Examine the frequency of each response category
+lapply(atp_raw[categorical_vars], function(x) {
+  table(as_factor(x), useNA = "always")
+})
+```
+
+No explicit NA values were observed in the selected analytical variables. Refused responses (code 99) are treated as missing. Gender code 3 is a valid response category, not a missing value.
+
+The three-category education variable (`F_EDUCCAT`) was selected over the six-category alternative (`F_EDUCCAT2`) for a more parsimonious stratified analysis.
+
+
+# 4. Variable Selection
+
+## 4.1 Define Analytical Variables
+
+| Variable | Original variable name | Analytical role | Analytical categories |
+|---|---|---|---|
+| Gender | F_GENDER | Explanatory variable | Man, Woman |
+| Comfort with AI | AIHCCOMF_W119 | Outcome variable | Comfortable (1), Uncomfortable (0) |
+| Educational attainment | F_EDUCCAT | Stratification variable | High school or less, Some college, College graduate+ |
+
+AI comfort responses are collapsed into comfortable (very or somewhat comfortable) and uncomfortable (very or somewhat uncomfortable), consistent with the published Pew Research Center comparison.
+
+Men are the reference group, and reporting comfort with AI is the outcome event of interest. Educational attainment is used as the stratification variable.
+
+## 4.2 Examine Joint Frequency Distributions
+
+```{r joint-frequency}
+# Examine the joint distribution of gender and AI comfort
+table(
+  Gender = as_factor(atp_raw$F_GENDER),
+  AI_Comfort = as_factor(atp_raw$AIHCCOMF_W119)
+)
+
+# Examine the joint distribution across education levels
+table(
+  Gender = as_factor(atp_raw$F_GENDER),
+  AI_Comfort = as_factor(atp_raw$AIHCCOMF_W119),
+  Education = as_factor(atp_raw$F_EDUCCAT)
+)
+```
+
+## 4.3 Examine Missing Responses and Eligibility
+
+Respondents with missing or refused responses on any of the three analytical variables are excluded. Respondents identifying their gender in some other way are excluded based on the scope of the binary gender comparison, not because their responses are missing.
+
+```{r missing-responses}
+# Count missing or refused responses for each variable
+missing_gender <- sum(
+  is.na(atp_raw$F_GENDER) |
+    atp_raw$F_GENDER == 99
+)
+
+missing_comfort <- sum(
+  is.na(atp_raw$AIHCCOMF_W119) |
+    atp_raw$AIHCCOMF_W119 == 99
+)
+
+missing_education <- sum(
+  is.na(atp_raw$F_EDUCCAT) |
+    atp_raw$F_EDUCCAT == 99
+)
+
+# Count respondents outside the binary gender comparison
+other_gender <- sum(
+  atp_raw$F_GENDER == 3,
+  na.rm = TRUE
+)
+
+# Summarize individual exclusion criteria
+exclusion_summary <- tibble(
+  Criterion = c(
+    "Missing or refused gender response",
+    "Missing or refused AI comfort response",
+    "Missing or refused education response",
+    "Gender identified in some other way"
+  ),
+  n = c(
+    missing_gender,
+    missing_comfort,
+    missing_education,
+    other_gender
+  )
+)
+
+knitr::kable(
+  exclusion_summary,
+  col.names = c("Exclusion criterion", "n"),
+  caption = "Summary of individual exclusion criteria",
+  align = c("l", "r")
+)
+```
+
+*Note: Exclusion criteria are not mutually exclusive.*
+
+## 4.4 Determine the Eligible Analytic Sample
+
+A complete-case analysis is restricted to eligible respondents with valid responses on all three analytical variables. The same analytic sample is used throughout the analysis.
+
+```{r sample-eligibility}
+# Determine the original sample size
+n_original <- nrow(atp_raw)
+
+# Determine the number of eligible complete cases
+n_eligible <- sum(
+  atp_raw$F_GENDER %in% c(1, 2) &
+    atp_raw$AIHCCOMF_W119 %in% c(1, 2, 3, 4) &
+    atp_raw$F_EDUCCAT %in% c(1, 2, 3)
+)
+
+# Calculate the number of excluded respondents
+n_excluded <- n_original - n_eligible
+
+# Summarize sample eligibility
+sample_summary <- tibble(
+  Sample = c(
+    "Original sample",
+    "Excluded respondents",
+    "Eligible analytic sample"
+  ),
+  n = c(
+    n_original,
+    n_excluded,
+    n_eligible
+  )
+) %>%
+  mutate(
+    Percentage = 100 * n / n_original
+  )
+
+knitr::kable(
+  sample_summary,
+  digits = 2,
+  col.names = c("Sample", "n", "Percentage (%)"),
+  caption = "Summary of analytic sample eligibility",
+  align = c("l", "r", "r")
+)
+```
+
+Of the 11,004 original respondents, 208 (1.89%) were excluded, resulting in a final analytic sample of 10,796 respondents.
+
+
+# 5. Data Cleaning and Recoding
+
+Data cleaning follows the analytical definitions and eligibility criteria specified in Section 4.
+
+## 5.1 Select Relevant Variables
+
+```{r select-variables}
+# Retain analytical variables and original survey weights
+atp_selected <- atp_raw %>%
+  select(
+    F_GENDER,
+    AIHCCOMF_W119,
+    F_EDUCCAT,
+    WEIGHT_W119
+  )
+
+dim(atp_selected)
+```
+
+## 5.2 Define the Analytic Sample
+
+```{r analytic-sample}
+# Apply eligibility and complete-case criteria
+atp_eligible <- atp_selected %>%
+  filter(
+    F_GENDER %in% c(1, 2),
+    AIHCCOMF_W119 %in% c(1, 2, 3, 4),
+    F_EDUCCAT %in% c(1, 2, 3)
+  )
+
+nrow(atp_eligible)
+
+# Confirm consistency with the eligibility assessment
+stopifnot(nrow(atp_eligible) == n_eligible)
+```
+
+## 5.3 Recode Analysis Variables
+
+```{r recode-variables}
+atp_clean <- atp_eligible %>%
+  transmute(
+    # Gender: men as the reference group
+    gender = factor(
+      as.numeric(F_GENDER),
+      levels = c(1, 2),
+      labels = c("Man", "Woman")
+    ),
+
+    # Binary outcome: 1 = comfortable, 0 = uncomfortable
+    ai_comfort = case_when(
+      AIHCCOMF_W119 %in% c(1, 2) ~ 1L,
+      AIHCCOMF_W119 %in% c(3, 4) ~ 0L,
+      TRUE ~ NA_integer_
+    ),
+
+    # Educational attainment: lowest to highest
+    education = factor(
+      as.numeric(F_EDUCCAT),
+      levels = c(3, 2, 1),
+      labels = c(
+        "High school or less",
+        "Some college",
+        "College graduate+"
+      )
+    ),
+
+    # Retain survey weights without applying them
+    survey_weight = as.numeric(WEIGHT_W119)
+  )
+```
+
+## 5.4 Verify the Cleaned Dataset
+
+```{r verify-clean-data}
+# Verify dimensions and variable structure
+dim(atp_clean)
+str(atp_clean)
+
+# Check for missing values
+colSums(is.na(atp_clean))
+
+# Verify analytical variable distributions
+table(atp_clean$gender)
+table(atp_clean$ai_comfort)
+table(atp_clean$education)
+
+# Verify factor levels
+levels(atp_clean$gender)
+levels(atp_clean$education)
+
+# Validate the cleaned analytical dataset
+stopifnot(
+  nrow(atp_clean) == n_eligible,
+  nrow(atp_clean) == 10796,
+  !anyNA(atp_clean[c("gender", "ai_comfort", "education")]),
+  all(atp_clean$ai_comfort %in% c(0, 1)),
+  identical(levels(atp_clean$gender), c("Man", "Woman")),
+  nlevels(atp_clean$education) == 3
+)
+
+print("Data validation completed successfully.")
+```
+
+The final analytic sample contains 10,796 respondents with no missing values in the three analytical variables.
+
+
+# 6. Descriptive Statistics
+
+Categorical variables are summarized using unweighted frequencies and percentages.
+
+## 6.1 Characteristics of the Analytic Sample
+
+Percentages are calculated using the entire analytic sample as the denominator.
+
+```{r table1-sample-characteristics}
+# Create descriptive labels for the binary outcome
+atp_desc <- atp_clean %>%
+  mutate(
+    comfort_status = factor(
+      ai_comfort,
+      levels = c(1, 0),
+      labels = c("Comfortable", "Uncomfortable")
+    )
+  )
+
+# Define a function to summarize categorical variables
+summarize_categorical <- function(data, variable, variable_name) {
+  data %>%
+    count({{ variable }}, name = "n") %>%
+    mutate(
+      Characteristic = variable_name,
+      Category = as.character({{ variable }}),
+      Percentage = 100 * n / sum(n)
+    ) %>%
+    select(Characteristic, Category, n, Percentage)
+}
+
+# Combine descriptive statistics for all three variables
+table1 <- bind_rows(
+  summarize_categorical(atp_desc, gender, "Gender"),
+  summarize_categorical(atp_desc, education, "Educational attainment"),
+  summarize_categorical(atp_desc, comfort_status, "Comfort with AI")
+)
+
+# Format the table for presentation
+table1_display <- table1 %>%
+  mutate(
+    Characteristic = ifelse(
+      duplicated(Characteristic), "", Characteristic
+    ),
+    n = format(n, big.mark = ",", trim = TRUE)
+  )
+
+# Display Table 1
+knitr::kable(
+  table1_display,
+  digits = 1,
+  col.names = c(
+    "Characteristic", "Category", "n", "Percentage (%)"
+  ),
+  caption = "Table 1. Characteristics of the analytic sample (N = 10,796)",
+  align = c("l", "l", "r", "r")
+)
+```
+
+*Note: Counts and percentages are unweighted.*
+
+The analytic sample included 10,796 respondents. Overall, 40.6% reported comfort with AI in personal healthcare.
+
+## 6.2 Gender and Comfort with AI in Healthcare
+
+Row percentages are calculated within each gender group.
+
+```{r table2-gender-ai-comfort}
+# Create a 2 x 2 contingency table
+table2_counts <- table(
+  Gender = atp_desc$gender,
+  AI_Comfort = atp_desc$comfort_status
+)
+
+# Display observed counts
+table2_counts
+
+# Calculate row percentages
+table2_percent <- prop.table(
+  table2_counts,
+  margin = 1
+) * 100
+
+table2_percent
+
+# Create a formatted contingency table
+table2 <- atp_desc %>%
+  count(gender, comfort_status, name = "n") %>%
+  group_by(gender) %>%
+  mutate(
+    percentage = 100 * n / sum(n),
+    result = sprintf(
+      "%s (%.1f%%)",
+      format(n, big.mark = ",", trim = TRUE),
+      percentage
+    )
+  ) %>%
+  ungroup() %>%
+  select(gender, comfort_status, result) %>%
+  pivot_wider(
+    names_from = comfort_status,
+    values_from = result
+  ) %>%
+  left_join(
+    atp_desc %>% count(gender, name = "Total"),
+    by = "gender"
+  )
+
+# Display Table 2
+knitr::kable(
+  table2,
+  col.names = c(
+    "Gender",
+    "Comfortable, n (%)",
+    "Uncomfortable, n (%)",
+    "Total"
+  ),
+  caption = "Table 2. Comfort with AI in healthcare by gender",
+  format.args = list(big.mark = ","),
+  align = c("l", "r", "r", "r")
+)
+```
+
+*Note: Counts and percentages are unweighted. Percentages are calculated within each gender group.*
+
+The proportion reporting comfort was higher among men than women (48.9% vs. 33.8%), corresponding to a difference of 15.0 percentage points based on the unrounded proportions.
+
+## 6.3 Comfort with AI in Healthcare by Gender
+
+```{r figure1-gender-ai-comfort, fig.width=7, fig.height=5}
+# Calculate the proportion reporting comfort within each gender
+figure1_data <- atp_clean %>%
+  group_by(gender) %>%
+  summarise(
+    n = n(),
+    comfortable = sum(ai_comfort == 1),
+    proportion = comfortable / n,
+    .groups = "drop"
+  )
+
+# Display the summarized data
+figure1_data
+
+# Create Figure 1
+figure1 <- ggplot(
+  figure1_data,
+  aes(x = gender, y = proportion)
+) +
+  geom_col(
+    fill = "#527C9B",
+    width = 0.6
+  ) +
+  geom_text(
+    aes(label = scales::percent(proportion, accuracy = 0.1)),
+    vjust = -0.5,
+    size = 4.5
+  ) +
+  scale_x_discrete(
+    labels = c(
+      "Man" = "Men",
+      "Woman" = "Women"
+    )
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(accuracy = 1),
+    limits = c(0, 1),
+    breaks = seq(0, 1, by = 0.2)
+  ) +
+  labs(
+    title = "Comfort with AI in Personal Healthcare by Gender",
+    subtitle = "American Trends Panel Wave 119 (N = 10,796)",
+    x = NULL,
+    y = "Respondents reporting comfort (%)",
+    caption = "Note: Unweighted percentages within each gender group."
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", size = 13),
+    plot.subtitle = element_text(color = "gray40"),
+    plot.caption = element_text(hjust = 0, size = 9),
+    axis.text = element_text(color = "black")
+  )
+
+# Display Figure 1
+figure1
+```
+
+**Figure 1.** Percentage of respondents reporting comfort with AI in personal healthcare by gender, American Trends Panel Wave 119 (N = 10,796).
+
+## 6.4 Comfort with AI by Gender and Educational Attainment
+
+Comfort proportions are calculated within each gender and education subgroup.
+
+```{r figure2-gender-education-ai-comfort, fig.width=8, fig.height=5.5}
+# Calculate the proportion reporting comfort within each
+# gender and educational attainment group
+figure2_data <- atp_clean %>%
+  group_by(education, gender) %>%
+  summarise(
+    n = n(),
+    comfortable = sum(ai_comfort == 1),
+    proportion = comfortable / n,
+    .groups = "drop"
+  )
+
+# Display the summarized data
+figure2_data
+
+# Create Figure 2
+figure2 <- ggplot(
+  figure2_data,
+  aes(
+    x = education,
+    y = proportion,
+    fill = gender
+  )
+) +
+  geom_col(
+    position = position_dodge(width = 0.8),
+    width = 0.7
+  ) +
+  geom_text(
+    aes(label = scales::percent(proportion, accuracy = 0.1)),
+    position = position_dodge(width = 0.8),
+    vjust = -0.5,
+    size = 3.8
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Man" = "#527C9B",
+      "Woman" = "#C49A70"
+    ),
+    labels = c(
+      "Man" = "Men",
+      "Woman" = "Women"
+    )
+  ) +
+  scale_y_continuous(
+    labels = scales::label_percent(accuracy = 1),
+    limits = c(0, 1),
+    breaks = seq(0, 1, by = 0.2)
+  ) +
+  labs(
+    title = "Comfort with AI by Gender and Educational Attainment",
+    subtitle = "American Trends Panel Wave 119 (N = 10,796)",
+    x = "Educational attainment",
+    y = "Respondents reporting comfort (%)",
+    fill = NULL,
+    caption = "Note: Unweighted percentages within each gender and education subgroup."
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", size = 13),
+    plot.subtitle = element_text(color = "gray40"),
+    plot.caption = element_text(hjust = 0, size = 9),
+    axis.text = element_text(color = "black"),
+    legend.position = "bottom"
+  )
+
+# Display Figure 2
+figure2
+```
+
+**Figure 2.** Percentage of respondents reporting comfort with AI in personal healthcare by gender and educational attainment, American Trends Panel Wave 119 (N = 10,796).
+
+The proportion reporting comfort was higher among men across all education strata. The observed gender difference increased from 7.1 to 16.8 percentage points across educational attainment levels.
+
+These descriptive differences do not establish heterogeneity on the odds ratio scale.
+
+
+# 7. Aim 1: Unadjusted Association
+
+**Research Aim 1:** To examine and quantify gender differences in comfort with AI in personal healthcare.
+
+## 7.1 Pearson's Chi-square Test
+
+Pearson's chi-square test without continuity correction is used to assess the unadjusted association between gender and AI comfort.
+
+**Hypotheses:**
+
+- $H_0$: Gender and AI comfort are independent.
+- $H_a$: Gender and AI comfort are associated.
+
+**Assumptions:** Independent observations and adequate expected cell counts.
+
+```{r aim1-chi-square}
+# Examine the observed contingency table
+table2_counts
+
+# Perform Pearson's chi-square test
+# without continuity correction
+chi_square_result <- chisq.test(
+  table2_counts,
+  correct = FALSE
+)
+
+# Display the test results
+chi_square_result
+
+# Examine expected cell counts under the null hypothesis
+chi_square_result$expected
+
+# Check the minimum expected cell count
+min(chi_square_result$expected)
+
+# Verify that all expected cell counts are at least 5
+all(chi_square_result$expected >= 5)
+```
+
+### Results and Interpretation
+
+All expected cell counts exceeded five (minimum = 1,971.007), supporting the chi-square approximation.
+
+Pearson's chi-square test indicated a statistically significant association between gender and AI comfort ($\chi^2(1) = 250.82$, $p < 0.001$).
+
+## 7.2 Binary Logistic Regression
+
+An unadjusted logistic regression model is fitted with AI comfort as the binary outcome (1 = comfortable) and gender as the explanatory variable (reference: men).
+
+**Hypotheses:** $H_0: \beta_1 = 0$ versus $H_a: \beta_1 \neq 0$.
+
+**Assumptions:** Independent observations and no complete or quasi-complete separation. All four observed cell counts are positive, indicating no separation in this model.
+
+
+```{r aim1-logistic-regression}
+# Verify the reference category
+levels(atp_clean$gender)
+
+# Fit the unadjusted binary logistic regression model
+model_crude <- glm(
+  ai_comfort ~ gender,
+  data = atp_clean,
+  family = binomial(link = "logit")
+)
+
+# Display model results
+summary(model_crude)
+
+# Extract regression coefficients
+coef(model_crude)
+
+# Verify the number of observations
+nobs(model_crude)
+
+# Check model convergence
+model_crude$converged
+
+# Validate model fitting
+stopifnot(
+  nobs(model_crude) == nrow(atp_clean),
+  model_crude$converged
+)
+```
+
+### Results and Interpretation
+
+The model converged successfully and included all 10,796 respondents. The gender coefficient was statistically significant ($\hat{\beta}_1 = -0.626$, SE = 0.040, $p < 0.001$), indicating lower estimated log odds of reporting comfort among women.
+
+
+## 7.3 Crude Odds Ratio and 95% Confidence Interval
+
+The crude odds ratio and 95% Wald confidence interval are obtained from the logistic regression coefficient for gender. The estimate is verified independently using the observed contingency table.
+
+
+```{r aim1-crude-odds-ratio}
+# Extract the regression coefficient and standard error
+beta_gender <- coef(model_crude)["genderWoman"]
+
+se_gender <- summary(model_crude)$coefficients[
+  "genderWoman", "Std. Error"
+]
+
+# Calculate the crude odds ratio
+crude_or <- exp(beta_gender)
+
+# Calculate the 95% Wald confidence interval
+z_critical <- qnorm(0.975)
+
+crude_ci_lower <- exp(
+  beta_gender - z_critical * se_gender
+)
+
+crude_ci_upper <- exp(
+  beta_gender + z_critical * se_gender
+)
+
+# Extract the Wald test p-value
+crude_p <- summary(model_crude)$coefficients[
+  "genderWoman", "Pr(>|z|)"
+]
+
+# Create a summary table
+table3 <- tibble(
+  Comparison = "Women vs. Men",
+  OR = unname(crude_or),
+  Lower_CI = unname(crude_ci_lower),
+  Upper_CI = unname(crude_ci_upper),
+  P_value = ifelse(
+    crude_p < 0.001,
+    "<0.001",
+    sprintf("%.3f", crude_p)
+  )
+)
+
+# Display Table 3
+knitr::kable(
+  table3,
+  digits = 3,
+  col.names = c(
+    "Comparison",
+    "Crude OR",
+    "95% CI Lower",
+    "95% CI Upper",
+    "p-value"
+  ),
+  caption = "Table 3. Unadjusted association between gender and comfort with AI in healthcare",
+  align = c("l", "r", "r", "r", "r")
+)
+
+# Independently calculate the odds ratio
+# using the observed contingency table
+manual_or <- (
+  table2_counts["Woman", "Comfortable"] /
+    table2_counts["Woman", "Uncomfortable"]
+) / (
+  table2_counts["Man", "Comfortable"] /
+    table2_counts["Man", "Uncomfortable"]
+)
+
+manual_or
+
+# Verify agreement between the two estimates
+all.equal(
+  unname(crude_or),
+  unname(manual_or)
+)
+```
+
+*Note: Estimates are unweighted. Men are the reference group. The confidence interval is calculated using the Wald method.*
+
+Women had approximately 46.5% lower estimated odds of reporting comfort than men (OR = 0.535, 95% CI: 0.495–0.578, $p < 0.001$).
+
+The contingency table-based odds ratio agreed with the logistic regression estimate.
+
+
+## 7.4 Comparison of Pearson's Chi-square Test and Logistic Regression
+
+Pearson's chi-square test and the logistic regression Wald test evaluate the same null hypothesis of no association. The squared Wald z-statistic is used to facilitate comparison on the chi-square scale.
+
+
+```{r aim1-comparison-of-tests}
+# Extract Pearson's chi-square statistic and p-value
+pearson_stat <- unname(chi_square_result$statistic)
+pearson_p <- chi_square_result$p.value
+
+# Extract the Wald z-statistic and p-value
+wald_z <- summary(model_crude)$coefficients[
+  "genderWoman", "z value"
+]
+
+wald_p <- summary(model_crude)$coefficients[
+  "genderWoman", "Pr(>|z|)"
+]
+
+# Convert the Wald z-statistic to a chi-square statistic
+# with one degree of freedom
+wald_chisq <- wald_z^2
+
+# Create a comparison table
+table4 <- tibble(
+  Method = c(
+    "Pearson's chi-square test",
+    "Logistic regression (Wald test)"
+  ),
+  Chi_square = c(pearson_stat, wald_chisq),
+  df = c(1, 1),
+  P_value = c(pearson_p, wald_p)
+) %>%
+  mutate(
+    Decision = ifelse(
+      P_value < 0.05,
+      "Reject H0",
+      "Fail to reject H0"
+    ),
+    P_value = ifelse(
+      P_value < 0.001,
+      "<0.001",
+      sprintf("%.3f", P_value)
+    )
+  )
+
+# Display Table 4
+knitr::kable(
+  table4,
+  digits = 2,
+  col.names = c(
+    "Statistical method",
+    "Chi-square statistic",
+    "df",
+    "p-value",
+    "Decision"
+  ),
+  caption = "Table 4. Comparison of unadjusted statistical tests",
+  align = c("l", "r", "r", "r", "l")
+)
+
+# Display the original p-values for comparison
+pearson_p
+wald_p
+```
+
+### Results and Interpretation
+
+Both tests rejected the null hypothesis of no association (both $p < 0.001$). The test statistics and p-values differ because Pearson's chi-square test is based on observed and expected cell counts, whereas the Wald test is based on the estimated regression coefficient and its standard error.
+
+Logistic regression additionally quantifies the direction and magnitude of the association through the odds ratio and its confidence interval.
+
+
+# 8. Aim 2: Association Accounting for Educational Attainment
+
+**Research Aim 2:** To assess the association between gender and comfort with AI in personal healthcare after accounting for educational attainment.
+
+## 8.1 Stratified Contingency Tables
+
+A 2 × 2 × 3 contingency table is constructed to examine the joint distribution of gender and comfort with AI within each of the three educational attainment levels.
+
+```{r aim2-stratified-tables}
+# Create a 2 x 2 x 3 contingency table
+stratified_table <- table(
+  Gender = atp_clean$gender,
+  AI_Comfort = atp_clean$ai_comfort,
+  Education = atp_clean$education
+)
+
+# Convert counts to double precision
+# to prevent integer overflow in subsequent calculations
+storage.mode(stratified_table) <- "double"
+
+# Display the contingency table for each education stratum
+stratified_table
+
+# Verify the dimensions of the table
+dim(stratified_table)
+
+# Verify the total sample size
+sum(stratified_table)
+
+# Calculate sample sizes within education strata
+margin.table(stratified_table, margin = 3)
+
+# Check the minimum observed cell count
+min(stratified_table)
+
+# Check for empty cells
+any(stratified_table == 0)
+
+# Verify the numeric storage type
+typeof(stratified_table)
+
+# Validate the stratified contingency table
+stopifnot(
+  identical(dim(stratified_table), c(2L, 2L, 3L)),
+  sum(stratified_table) == nrow(atp_clean),
+  all(stratified_table > 0)
+)
+```
+
+The stratified contingency table includes all 10,796 respondents. All observed cell counts are positive, with a minimum cell count of 285.
+
+
+## 8.2 Cochran–Mantel–Haenszel Test
+
+The Cochran–Mantel–Haenszel (CMH) test is used to assess whether gender and comfort with AI in personal healthcare are associated after accounting for educational attainment.
+
+**Hypotheses:**
+
+- $H_0: OR_1 = OR_2 = OR_3 = 1$ (conditional independence).
+- $H_a$: At least one stratum-specific odds ratio differs from 1.
+
+**Assumptions:** Independent observations, mutually exclusive strata, and adequate expected cell counts for the asymptotic approximation. Homogeneity of odds ratios is assessed separately in Aim 3 before interpreting the Mantel–Haenszel estimate as a common odds ratio.
+
+```{r aim2-cmh-test}
+# Calculate expected cell counts within each education stratum
+expected_stratified <- apply(
+  stratified_table,
+  MARGIN = 3,
+  FUN = function(x) {
+    chisq.test(x, correct = FALSE)$expected
+  }
+)
+
+# Restore the original array dimensions and labels
+expected_stratified <- array(
+  expected_stratified,
+  dim = dim(stratified_table),
+  dimnames = dimnames(stratified_table)
+)
+
+# Display expected cell counts within each stratum
+expected_stratified
+
+# Check the minimum expected cell count
+min(expected_stratified)
+
+# Check whether all expected cell counts are at least 5
+all(expected_stratified >= 5)
+
+# Perform the Cochran-Mantel-Haenszel test
+# without continuity correction
+cmh_result <- mantelhaen.test(
+  stratified_table,
+  alternative = "two.sided",
+  correct = FALSE,
+  conf.level = 0.95
+)
+
+# Display CMH test results
+cmh_result
+
+# Extract the CMH test statistic
+cmh_result$statistic
+
+# Extract degrees of freedom
+cmh_result$parameter
+
+# Extract p-value
+cmh_result$p.value
+
+# Extract the Mantel-Haenszel common odds ratio
+cmh_result$estimate
+
+# Extract the 95% confidence interval
+cmh_result$conf.int
+
+# Verify that confidence interval bounds are finite
+stopifnot(all(is.finite(cmh_result$conf.int)))
+```
+
+### Results and Interpretation
+
+All expected cell counts exceeded five (minimum = 252.496), supporting the asymptotic chi-square approximation.
+
+The CMH test indicated a statistically significant association between gender and AI comfort after accounting for educational attainment ($\chi^2(1) = 231.33$, $p < 0.001$).
+
+The Mantel–Haenszel odds ratio was 0.546 (95% CI: 0.505–0.591). Interpretation of this estimate as a common odds ratio depends on the homogeneity assessment in Aim 3.
+
+# 9. Aim 3: Heterogeneity Across Educational Levels
+
+**Research Aim 3:** To investigate whether the association between gender and comfort with AI in personal healthcare varies across educational attainment levels.
+
+## 9.1 Breslow–Day Test
+
+Homogeneity of the education-specific odds ratios is assessed using the Breslow–Day test without Tarone's adjustment.
+
+**Hypotheses:**
+
+- $H_0: OR_1 = OR_2 = OR_3$
+- $H_a$: Not all stratum-specific odds ratios are equal.
+
+**Assumptions:** Independent observations, mutually exclusive strata, and adequate cell counts for the asymptotic approximation. All observed cell counts are positive, and each stratum has a substantial sample size.
+
+```{r aim3-breslow-day-test}
+# Perform the Breslow-Day test for homogeneity
+# of odds ratios across education strata
+bd_result <- DescTools::BreslowDayTest(
+  stratified_table,
+  correct = FALSE
+)
+
+# Display the test results
+bd_result
+
+# Extract the Breslow-Day test statistic
+bd_result$statistic
+
+# Extract degrees of freedom
+bd_result$parameter
+
+# Extract p-value
+bd_result$p.value
+
+# Verify that the test results are finite
+stopifnot(
+  is.finite(bd_result$statistic),
+  is.finite(bd_result$p.value),
+  bd_result$parameter == dim(stratified_table)[3] - 1
+)
+
+# Determine the statistical decision
+if (bd_result$p.value < 0.05) {
+  print("Reject H0: Evidence of heterogeneity across education strata.")
+} else {
+  print("Fail to reject H0: Insufficient evidence of heterogeneity.")
+}
+```
+
+### Results and Interpretation
+
+The Breslow–Day test indicated significant heterogeneity across educational attainment levels ($\chi^2(2) = 11.55$, $p = 0.0031$), providing evidence of effect modification on the odds ratio scale.
+
+The test does not identify which specific stratum-specific odds ratios differ from one another.
+
+## 9.2 Implications for Odds Ratio Estimation
+
+Although the Cochran–Mantel–Haenszel test demonstrated a statistically significant association after accounting for educational attainment, the Breslow–Day test indicated that the odds ratios were not homogeneous across educational attainment levels.
+
+Therefore, the Mantel–Haenszel common odds ratio is not used as the primary summary measure of the stratified association. Instead, education-specific odds ratios and their corresponding 95% confidence intervals are reported to characterize the direction and magnitude of the association within each educational attainment level.
+
+
+# 10. Stratum-specific Odds Ratios
+
+## 10.1 Estimation of Stratum-specific Odds Ratios
+
+Given the significant heterogeneity identified in Aim 3, education-specific odds ratios (women vs. men) and 95% Wald confidence intervals are calculated directly from the stratified contingency tables.
+
+All observed cell counts are positive; therefore, no zero-cell adjustment is required.
+
+```{r stratum-specific-odds-ratios}
+# Calculate the odds ratio and 95% Wald confidence
+# interval for each educational attainment stratum
+stratum_or <- function(x) {
+
+  # Extract observed cell counts
+  a <- x["Man", "0"]
+  b <- x["Man", "1"]
+  c <- x["Woman", "0"]
+  d <- x["Woman", "1"]
+
+  # Calculate the odds ratio
+  or <- (a * d) / (b * c)
+
+  # Calculate the standard error of the log odds ratio
+  se <- sqrt(1 / a + 1 / b + 1 / c + 1 / d)
+
+  # Calculate the 95% Wald confidence interval
+  lower_ci <- exp(log(or) - qnorm(0.975) * se)
+  upper_ci <- exp(log(or) + qnorm(0.975) * se)
+
+  # Return the results
+  c(
+    N = sum(x),
+    OR = or,
+    Lower_CI = lower_ci,
+    Upper_CI = upper_ci
+  )
+}
+
+# Apply the function to each educational attainment stratum
+stratum_results <- apply(
+  stratified_table,
+  MARGIN = 3,
+  FUN = stratum_or
+)
+
+# Convert the results into a data frame
+table5 <- as.data.frame(t(stratum_results)) %>%
+  tibble::rownames_to_column("Education")
+
+# Validate the estimated odds ratios and confidence intervals
+stopifnot(
+  sum(table5$N) == nrow(atp_clean),
+  all(is.finite(table5$OR)),
+  all(is.finite(table5$Lower_CI)),
+  all(is.finite(table5$Upper_CI)),
+  all(table5$Lower_CI > 0),
+  all(table5$Lower_CI < table5$OR),
+  all(table5$Upper_CI > table5$OR)
+)
+
+# Format the table for presentation
+table5_display <- table5 %>%
+  mutate(
+    N = format(N, big.mark = ",", trim = TRUE),
+    OR = sprintf("%.3f", OR),
+    CI = sprintf(
+      "(%.3f, %.3f)",
+      Lower_CI,
+      Upper_CI
+    )
+  ) %>%
+  select(Education, N, OR, CI)
+
+# Display Table 5
+knitr::kable(
+  table5_display,
+  col.names = c(
+    "Educational attainment",
+    "N",
+    "Odds ratio",
+    "95% CI"
+  ),
+  caption = "Table 5. Education-specific odds ratios for comfort with AI in healthcare (women vs. men)",
+  align = c("l", "r", "r", "r")
+)
+```
+
+*Note: Estimates are unweighted. Men are the reference group. Individual 95% Wald confidence intervals are not adjusted for multiple comparisons.*
+
+### Results and Interpretation
+
+Women had lower estimated odds of reporting comfort across all education strata. The association was weakest among respondents with a high school education or less (OR = 0.735) and strongest among those with a college degree or higher (OR = 0.505). All individual 95% confidence intervals excluded 1.
+
+## 10.2 Forest Plot of Stratum-specific Odds Ratios
+
+Education-specific odds ratios and 95% confidence intervals are displayed on a logarithmic scale, with a reference line at OR = 1.
+
+```{r figure3-stratum-specific-or, fig.width=9, fig.height=4.5}
+# Prepare data for the forest plot
+figure3_data <- table5 %>%
+  mutate(
+    Education = factor(
+      Education,
+      levels = rev(levels(atp_clean$education))
+    ),
+    OR_label = sprintf(
+      "%.3f (%.3f–%.3f)",
+      OR, Lower_CI, Upper_CI
+    ),
+    label_x = 1.08
+  )
+
+# Create Figure 3
+figure3 <- ggplot(
+  figure3_data,
+  aes(x = OR, y = Education)
+) +
+  geom_vline(
+    xintercept = 1,
+    linetype = "dashed",
+    color = "gray50"
+  ) +
+  geom_errorbar(
+    aes(
+      xmin = Lower_CI,
+      xmax = Upper_CI
+    ),
+    orientation = "y",
+    width = 0.15,
+    linewidth = 0.8,
+    color = "#527C9B"
+  ) +
+  geom_point(
+    size = 3.5,
+    shape = 15,
+    color = "#527C9B"
+  ) +
+  geom_text(
+    aes(x = label_x, label = OR_label),
+    hjust = 0,
+    size = 3.5
+  ) +
+  scale_x_log10(
+    breaks = c(0.3, 0.5, 0.7, 1.0),
+    limits = c(0.3, 2.5)
+  ) +
+  coord_cartesian(clip = "off") +
+  labs(
+    title = "Gender Differences in Comfort with Healthcare AI",
+    subtitle = "Education-specific odds ratios and 95% confidence intervals",
+    x = "Odds ratio (Women vs. Men; log scale)",
+    y = "Educational attainment",
+    caption = "Note: Unweighted estimates. Men are the reference group."
+  ) +
+  theme_classic(base_size = 12) +
+  theme(
+    plot.title = element_text(face = "bold", size = 13),
+    plot.subtitle = element_text(color = "gray40"),
+    plot.caption = element_text(hjust = 0, size = 9),
+    axis.text = element_text(color = "black"),
+    plot.margin = margin(10, 25, 10, 10)
+  )
+
+# Display Figure 3
+figure3
+```
+
+**Figure 3.** Education-specific odds ratios and 95% confidence intervals for the association between gender and comfort with AI in personal healthcare, American Trends Panel Wave 119 (N = 10,796).
+
+## 10.3 Overall Summary of Statistical Findings
+
+| Research aim | Statistical method | Key result |
+|---|---|---|
+| Aim 1: Unadjusted association | Pearson's chi-square test | $\chi^2(1) = 250.82$, $p < 0.001$ |
+| Aim 1: Unadjusted association | Binary logistic regression | OR = 0.535 (95% CI: 0.495–0.578) |
+| Aim 2: Conditional association | Cochran–Mantel–Haenszel test | $\chi^2(1) = 231.33$, $p < 0.001$ |
+| Aim 3: Heterogeneity | Breslow–Day test | $\chi^2(2) = 11.55$, $p = 0.0031$ |
+
+The association remained statistically significant after accounting for educational attainment. Given the evidence of heterogeneity, education-specific odds ratios are reported in Table 5 and Figure 3.
+
+All results are based on unweighted analyses and describe associations rather than causal effects.
+
+# 11. Final Documentation
+
+## 11.1 References
+
+Pew Research Center. (2023, February 22). *60% of Americans would be uncomfortable with provider relying on AI in their own health care.*
+
+https://www.pewresearch.org/science/2023/02/22/60-of-americans-would-be-uncomfortable-with-provider-relying-on-ai-in-their-own-health-care/
+
+Pew Research Center. *American Trends Panel Wave 119.*
+
+https://www.pewresearch.org/dataset/american-trends-panel-wave-119/
+
+## 11.2 Reproducibility
+
+- **Input data:** `data/ATP W119.sav`
+- **Required packages:** tidyverse, haven, knitr, scales, DescTools, rmarkdown
+- **Execution:** Knit this R Markdown file from beginning to end in a clean R session.
+- **Random seed:** Not required; no stochastic procedures are used.
+
+## 11.3 AI Usage Disclosure
+
+I used ChatGPT to assist with organizing the analytical workflow, developing and reviewing R code, debugging, clarifying statistical concepts, and improving the presentation of results. I independently ran the analyses in RStudio and reviewed the statistical outputs and interpretations.
+
+## 11.4 Session Information
+
+```{r session-information}
+sessionInfo()
+```
+
